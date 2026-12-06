@@ -10,16 +10,54 @@
 $ErrorActionPreference = 'Continue'
 Set-Location -LiteralPath $PSScriptRoot
 
+function Ask([string]$question) {
+    do { $a = (Read-Host "$question [T/N]").Trim().ToUpper() } until ($a -in 'T', 'N', 'Y')
+    return $a -ne 'N'
+}
+
 # 1. Najnowszy plik wheel w tym folderze
 $whl = Get-ChildItem -LiteralPath $PSScriptRoot -Filter 'cash_position-*.whl' |
        Sort-Object LastWriteTime -Descending | Select-Object -First 1
 if (-not $whl) { throw "Nie znaleziono pliku cash_position-*.whl w $PSScriptRoot" }
 Write-Host "Pakiet: $($whl.Name)"
 
-# 2. Środowisko .venv (tworzone tylko za pierwszym razem; preferowany Python 3.13)
-$py = Join-Path $PSScriptRoot '.venv\Scripts\python.exe'
-if (-not (Test-Path -LiteralPath $py)) {
+# 2. Środowisko Python: najpierw pytamy o istniejące (aktywne, ten folder, podfoldery), nowe tylko za zgodą
+$candidates = @()
+if ($env:VIRTUAL_ENV) { $candidates += $env:VIRTUAL_ENV }
+if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'pyvenv.cfg')) { $candidates += $PSScriptRoot }
+foreach ($n in '.venv', 'venv', 'env') { $candidates += (Join-Path $PSScriptRoot $n) }
+Get-ChildItem -LiteralPath $PSScriptRoot -Directory -Force -ErrorAction SilentlyContinue |
+    Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'pyvenv.cfg') } |
+    ForEach-Object { $candidates += $_.FullName }
+
+$py = $null
+$seen = @{}
+foreach ($c in $candidates) {
+    $exe = Join-Path $c 'Scripts\python.exe'
+    if (-not (Test-Path -LiteralPath $exe)) { continue }
+    $key = (Resolve-Path -LiteralPath $c).Path.TrimEnd('\').ToLower()
+    if ($seen.ContainsKey($key)) { continue }
+    $seen[$key] = $true
+    Write-Host ''
+    Write-Host "Znaleziono środowisko Python: $c"
+    if (Ask 'Zainstalować Cash Position w tym środowisku?') { $py = $exe; break }
+}
+
+if (-not $py) {
+    Write-Host ''
+    if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'pyvenv.cfg')) {
+        Write-Host 'UWAGA: ten folder sam jest środowiskiem Python – nowe .venv powstanie w jego środku.' -ForegroundColor Yellow
+    }
+    $venv = Join-Path $PSScriptRoot '.venv'
+    if (Test-Path -LiteralPath $venv) {
+        throw 'Folder .venv już istnieje, ale nie został wybrany (albo jest uszkodzony). Usuń go ręcznie, jeśli ma powstać od nowa.'
+    }
+    if (-not (Ask 'Utworzyć nowe środowisko .venv w tym folderze?')) {
+        Write-Host 'Przerwano – nic nie zostało zainstalowane.'
+        return
+    }
     Write-Host 'Tworzę środowisko .venv ...'
+    $py = Join-Path $venv 'Scripts\python.exe'
     if (Get-Command py -ErrorAction SilentlyContinue) {
         foreach ($v in '3.13', '3.12', '3.11', '3.10', '3.14', '3') {
             if (Test-Path -LiteralPath $py) { break }
@@ -31,8 +69,9 @@ if (-not (Test-Path -LiteralPath $py)) {
     }
     if (-not (Test-Path -LiteralPath $py)) { throw 'Nie udało się utworzyć .venv – zainstaluj Python 3.10–3.13 (python.org).' }
 }
+Write-Host "Środowisko: $py"
 & $py -c "import sys; sys.exit(sys.version_info < (3, 10))"
-if ($LASTEXITCODE -ne 0) { throw 'Folder .venv ma za stary Python (wymagany 3.10+). Usuń .venv, zainstaluj nowszy Python i uruchom ponownie.' }
+if ($LASTEXITCODE -ne 0) { throw 'To środowisko ma za stary Python (wymagany 3.10+). Wybierz inne albo utwórz nowe .venv.' }
 
 # 3. Zależności (pierwszy raz z internetu) i sama aplikacja (zawsze na nowo)
 & $py -m pip install --disable-pip-version-check "$($whl.FullName)[desktop]"
@@ -40,8 +79,8 @@ if ($LASTEXITCODE -ne 0) { throw 'pip: błąd instalacji zależności' }
 & $py -m pip install --disable-pip-version-check --force-reinstall --no-deps $whl.FullName
 if ($LASTEXITCODE -ne 0) { throw 'pip: błąd instalacji aplikacji' }
 
-# 4. Skrypty uruchomieniowe obok (cashpos.bat, cashpos-konsola.bat, cashpos-www.bat, cashpos-raport.bat, cashpos.ps1)
-& $py -m cash_position skrypty --bez-instalatora
+# 4. Skrypty uruchomieniowe w tym folderze (cashpos.bat, cashpos-konsola.bat, cashpos-www.bat, cashpos-raport.bat, cashpos.ps1)
+& $py -m cash_position skrypty --bez-instalatora --folder $PSScriptRoot
 if ($LASTEXITCODE -ne 0) { throw 'Nie udało się zapisać skryptów' }
 
 Write-Host ''
