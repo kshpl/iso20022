@@ -94,15 +94,18 @@ if ($reinstall) {
     }
 }
 
-$launcher = Join-Path $PSScriptRoot 'Uruchom-ISO20022.ps1'
-& $venvPython -I -c "from importlib.resources import files; from pathlib import Path; import sys; Path(sys.argv[1]).write_bytes(files('iso_20022_manager').joinpath('resources/windows/Uruchom-ISO20022.ps1').read_bytes())" $launcher
-if ($LASTEXITCODE -ne 0) {
-    throw 'Nie udalo sie zapisac skryptu uruchomieniowego z wheelu.'
+foreach ($name in 'Uruchom-ISO20022.bat', 'Zbuduj-ISO20022.bat') {
+    $scriptPath = Join-Path $PSScriptRoot $name
+    & $venvPython -I -c "from importlib.resources import files; from pathlib import Path; import sys; Path(sys.argv[1]).write_bytes(files('iso_20022_manager').joinpath('resources/windows', sys.argv[2]).read_bytes())" $scriptPath $name
+    if ($LASTEXITCODE -ne 0) {
+        throw "Nie udalo sie zapisac skryptu BAT z wheelu: $name"
+    }
 }
 
-Write-Host "Zainstalowano ISO 20022 Manager. Skrypt startowy: $launcher"
+Write-Host "Zainstalowano ISO 20022 Manager. Skrypty BAT: $PSScriptRoot"
 if ($BrowserOnly) {
-    Write-Host 'Uruchom: .\Uruchom-ISO20022.ps1 -Browser'
+    Write-Host 'Uruchom: .\Uruchom-ISO20022.bat --browser'
 } else {
-    Write-Host 'Uruchom: .\Uruchom-ISO20022.ps1'
+    Write-Host 'Uruchom: .\Uruchom-ISO20022.bat'
 }
+Write-Host 'Opcjonalna budowa pojedynczego EXE: .\Zbuduj-ISO20022.bat'
